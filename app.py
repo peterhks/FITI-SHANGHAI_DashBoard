@@ -109,12 +109,8 @@ if "edit_target_email" not in st.session_state:
     st.session_state["edit_target_email"] = None
 
 query_params = st.query_params
-if "auth_ok" in query_params and query_params["auth_ok"] == "true":
-    st.session_state["logged_in"] = True
-    if not st.session_state["current_user_email"]:
-        st.session_state["current_user_email"] = "kshan@fiti.re.kr"
-        st.session_state["current_user_role"] = "admin"
-        st.session_state["current_user_name"] = "관리자"
+
+# ✨ 버그 수정: 세션이 끊길 때마다 강제로 '관리자'로 덮어씌워버리는 기존의 치명적 오류 코드 삭제 완료
 
 if "lang_select" not in st.session_state:
     if "lang" in query_params:
@@ -294,6 +290,12 @@ def inject_css(css_string):
 main_css = """
 @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css');
 html, body, [class*="css"] { font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', system-ui, Roboto, sans-serif !important; }
+
+/* ✨ 디자인 추가: 앱 완성도를 높이기 위해 Streamlit 기본 햄버거 메뉴 및 하단 로고 완벽 숨김 */
+#MainMenu {visibility: hidden;}
+footer {visibility: hidden;}
+header {visibility: hidden;}
+
 section[data-testid="stSidebar"] { padding-top: 0rem !important; }
 section[data-testid="stSidebar"] div.block-container { padding-top: 0.1rem !important; padding-bottom: 0.4rem !important; }
 section[data-testid="stSidebar"] div.stExpander { margin-bottom: 0.1rem !important; }
@@ -440,13 +442,20 @@ all_pages_keys = ["[접수기준] 종합 실적 현황", "[접수기준] 사업�
 
 st.sidebar.markdown(f"#### {t['page_select']}")
 if "current_page" not in st.session_state or st.session_state["current_page"] not in all_pages_keys: st.session_state["current_page"] = all_pages_keys[0]
-if "page" in query_params and query_params["page"] in all_pages_keys: st.session_state["current_page"] = query_params["page"]
 
+# ✨ 버그 수정: 세션을 날려버리는 <a> 태그 대신 st.sidebar.button을 사용하여 로그인 유지 완벽 구현
 for p_key in all_pages_keys:
     is_active = (st.session_state["current_page"] == p_key)
-    btn_class = "sidebar-card-btn-active" if is_active else "sidebar-card-btn"
     display_name = t["pages"].get(p_key, p_key)
-    st.sidebar.markdown(f'<a href="?page={p_key}&auth_ok=true&lang={current_lang_code}" class="{btn_class}" style="font-weight: {"800" if is_active else "700"}; background-color: {"#003876" if is_active else "#F8FAFC"}; color: {"#FFFFFF" if is_active else "#0F172A"}; border: 1.5px solid {"#001E3D" if is_active else "#CBD5E1"};" target="_self">{display_name}</a>', unsafe_allow_html=True)
+    
+    if st.sidebar.button(
+        f"{'✅ ' if is_active else ''}{display_name}", 
+        type="primary" if is_active else "secondary", 
+        use_container_width=True, 
+        key=f"nav_{p_key}"
+    ):
+        st.session_state["current_page"] = p_key
+        st.rerun()
 
 page_menu = st.session_state["current_page"]
 kpi_container = st.sidebar.container()
@@ -816,12 +825,21 @@ with kpi_container:
         st.markdown("---")
         st.markdown(f"#### {t['period_select']}")
         bi_periods_keys = ["전체 총계 누계", "사업 소계 누계", "사업 소계 월계"]
-        curr_p = query_params.get("period", None) if query_params.get("period") in bi_periods_keys else st.session_state.get("bi_period_mode", bi_periods_keys[0])
+        
+        # ✨ 버그 수정: 세션을 날리는 <a> 태그 대신 st.button 적용 완료
+        curr_p = st.session_state.get("bi_period_mode", bi_periods_keys[0])
         for bp_key in bi_periods_keys:
             is_p_active = (curr_p == bp_key)
             disp_bp_key = t["periods"].get(bp_key, bp_key)
-            st.markdown(f'<a href="?page={page_menu}&period={bp_key}&auth_ok=true&lang={current_lang_code}" class="{"sidebar-card-btn-active" if is_p_active else "sidebar-card-btn"}" style="font-weight: {"800" if is_p_active else "700"}; background-color: {"#003876" if is_p_active else "#F8FAFC"}; color: {"#FFFFFF" if is_p_active else "#0F172A"}; border: 1.5px solid {"#001E3D" if is_p_active else "#CBD5E1"};" target="_self">{disp_bp_key}</a>', unsafe_allow_html=True)
-        if query_params.get("period") in bi_periods_keys: st.session_state["bi_period_mode"] = query_params.get("period")
+            if st.button(
+                f"{'✅ ' if is_p_active else ''}{disp_bp_key}", 
+                type="primary" if is_p_active else "secondary", 
+                use_container_width=True, 
+                key=f"period_{bp_key}"
+            ):
+                st.session_state["bi_period_mode"] = bp_key
+                st.rerun()
+                
         bi_period_mode = st.session_state.get("bi_period_mode", bi_periods_keys[0])
         display_period_name = t["periods"].get(bi_period_mode, bi_period_mode)
 
@@ -1028,4 +1046,3 @@ elif page_menu.startswith("[BI_"):
     st.write("")
     st.markdown("---")
     render_fullwidth_vertical_dashboard(f"{center_title_prefix} {t.get('all_cat_title', '전체 12대 사업별 상세 실적 현황')}", "📈 All Categories Performance Diff", "All Categories Detailed Summary Table", chart_d, "표준사업구분", FULL_BI_CATEGORIES)
-# === 코드의 맨 마지막 줄입니다. 여기까지 복사되어야 합니다 ===
