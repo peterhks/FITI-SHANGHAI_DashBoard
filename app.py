@@ -23,7 +23,7 @@ FULL_BI_CATEGORIES = MAGOK_CATEGORIES + OCHANG_CATEGORIES
 # =========================================================
 # 2. 사용자 권한 DB & Storage (Supabase 초고속 캐싱 & 영구 저장 보장)
 # =========================================================
-STORAGE_BUCKET = "EXCEL_FILES"
+STORAGE_BUCKET = "excel_files"
 STORAGE_FILE_NAME = "performance_latest.xlsx"
 
 @st.cache_resource
