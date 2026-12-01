@@ -129,10 +129,9 @@ def append_login_history(record):
         except Exception:
             pass
 
-# 항상 캐싱된 최신 DB 상태를 세션에 동기화 (속도 저하 및 리셋 완벽 방지)
+# 항상 캐싱된 최신 DB 상태를 세션에 동기화
 st.session_state["user_db"] = fetch_users_from_db()
 
-# 1번 수정 사항: 세션 초기화 보강 (메뉴 클릭 시 관리자 계정으로 튕기는 버그 방지)
 if "logged_in" not in st.session_state:
     st.session_state["logged_in"] = False
 if "current_user_email" not in st.session_state:
@@ -325,7 +324,6 @@ main_css = """
 @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css');
 html, body, [class*="css"] { font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', system-ui, Roboto, sans-serif !important; }
 
-/* 3번 수정 사항: 앱 완성도 향상을 위해 기본 메뉴/워터마크 숨김 */
 #MainMenu {visibility: hidden;}
 footer {visibility: hidden;}
 header {visibility: hidden;}
@@ -438,7 +436,7 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 # =========================================================
-# 7. 파일 로드 (2번 수정 사항: Supabase Storage 영구 저장소 최우선 로드)
+# 7. 파일 로드 (Supabase Storage 영구 저장소 최우선 로드)
 # =========================================================
 EXCEL_FILE = "performance_최신.xlsx"
 os.makedirs("downloads", exist_ok=True)
@@ -469,7 +467,6 @@ except Exception:
 # =========================================================
 # 8. 사이드바 네비게이션
 # =========================================================
-# 3번 수정 사항: Supabase 연결 상태 배지 표시
 if supabase:
     st.sidebar.markdown(
         '<div style="background-color:#DCFCE7; color:#166534; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:700; text-align:center; margin-bottom:8px; border:1px solid #86EFAC;">🟢 Supabase DB 연결됨</div>',
@@ -483,7 +480,9 @@ else:
 
 st.sidebar.selectbox("🌐 Language", ["한국어", "English (영어)"], key="lang_select", label_visibility="collapsed")
 current_lang_code = "en" if st.session_state["lang_select"] == "English (영어)" else "ko"
-st.query_params["lang"] = current_lang_code
+# ✨ 수정: 불필요한 재렌더링을 막기 위해 값이 바뀔 때만 query_params 갱신
+if st.query_params.get("lang") != current_lang_code:
+    st.query_params["lang"] = current_lang_code
 
 user_role = st.session_state["current_user_role"]
 all_pages_keys = ["[접수기준] 종합 실적 현황", "[접수기준] 사업별 실적 현황", "[접수기준] 바이어 실적 현황", "[접수기준] 협력사 실적 현황"] if user_role == "general_user" else [
@@ -494,7 +493,6 @@ all_pages_keys = ["[접수기준] 종합 실적 현황", "[접수기준] 사업�
 st.sidebar.markdown(f"#### {t['page_select']}")
 if "current_page" not in st.session_state or st.session_state["current_page"] not in all_pages_keys: st.session_state["current_page"] = all_pages_keys[0]
 
-# 1번 수정 사항: 세션을 유지하는 st.sidebar.button 적용
 for p_key in all_pages_keys:
     is_active = (st.session_state["current_page"] == p_key)
     display_name = t["pages"].get(p_key, p_key)
@@ -528,17 +526,21 @@ if user_role in ["admin", "bi_user"]:
         if st.session_state["current_user_role"] == "admin":
             uploaded_file = st.file_uploader(t["admin_upload"], type=["xlsx", "csv"], label_visibility="collapsed")
             if uploaded_file is not None:
-                file_bytes = uploaded_file.getvalue()
-                # 2번 수정 사항: Supabase Storage에 엑셀 영구 업로드
-                ok, err_msg = upload_excel_to_supabase(file_bytes)
-                if ok:
-                    with open(LOCAL_EXCEL_PATH, "wb") as f: f.write(file_bytes)
-                    st.session_state["persistent_file_bytes"] = file_bytes
-                    st.cache_data.clear()
-                    st.success(t["sync_success"])
-                    st.rerun()
+                # ✨ 무한 깜박임 해결: 이미 처리한 동일 파일인지 고유 서명으로 검사
+                file_sig = f"{uploaded_file.name}_{uploaded_file.size}"
+                if st.session_state.get("last_uploaded_sig") != file_sig:
+                    file_bytes = uploaded_file.getvalue()
+                    ok, err_msg = upload_excel_to_supabase(file_bytes)
+                    if ok:
+                        with open(LOCAL_EXCEL_PATH, "wb") as f: f.write(file_bytes)
+                        st.session_state["persistent_file_bytes"] = file_bytes
+                        st.session_state["last_uploaded_sig"] = file_sig
+                        st.cache_data.clear()
+                        st.rerun()
+                    else:
+                        st.error(f"❌ 클라우드 저장 실패 (Storage 버킷/권한 확인): {err_msg}")
                 else:
-                    st.error(f"❌ 클라우드 저장 실패 (Storage 버킷/권한 확인): {err_msg}")
+                    st.success(t["sync_success"])
         else:
             st.caption(t["admin_caption"])
             
