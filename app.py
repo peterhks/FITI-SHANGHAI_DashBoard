@@ -21,8 +21,11 @@ OCHANG_CATEGORIES = ["산업(토목+부품)", "모빌리티(전장+의장)", "�
 FULL_BI_CATEGORIES = MAGOK_CATEGORIES + OCHANG_CATEGORIES
 
 # =========================================================
-# 2. 사용자 권한 DB (Supabase 초고속 캐싱 & 영구 저장 보장)
+# 2. 사용자 권한 DB & Storage (Supabase 초고속 캐싱 & 영구 저장 보장)
 # =========================================================
+STORAGE_BUCKET = "excel_files"
+STORAGE_FILE_NAME = "performance_latest.xlsx"
+
 @st.cache_resource
 def get_supabase_client():
     try:
@@ -34,6 +37,35 @@ def get_supabase_client():
         return None, str(e)
 
 supabase, db_conn_err = get_supabase_client()
+
+@st.cache_data(ttl=300)
+def fetch_excel_from_supabase():
+    if not supabase:
+        return None
+    try:
+        data = supabase.storage.from_(STORAGE_BUCKET).download(STORAGE_FILE_NAME)
+        if data:
+            return data
+    except Exception:
+        pass
+    return None
+
+def upload_excel_to_supabase(file_bytes):
+    if not supabase:
+        return False, f"DB 연결 실패: {db_conn_err}"
+    try:
+        supabase.storage.from_(STORAGE_BUCKET).upload(
+            path=STORAGE_FILE_NAME,
+            file=file_bytes,
+            file_options={
+                "upsert": "true",
+                "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            }
+        )
+        fetch_excel_from_supabase.clear()
+        return True, None
+    except Exception as e:
+        return False, str(e)
 
 @st.cache_data(ttl=300)
 def fetch_users_from_db():
@@ -100,17 +132,19 @@ def append_login_history(record):
 # 항상 캐싱된 최신 DB 상태를 세션에 동기화 (속도 저하 및 리셋 완벽 방지)
 st.session_state["user_db"] = fetch_users_from_db()
 
+# 1번 수정 사항: 세션 초기화 보강 (메뉴 클릭 시 관리자 계정으로 튕기는 버그 방지)
 if "logged_in" not in st.session_state:
     st.session_state["logged_in"] = False
+if "current_user_email" not in st.session_state:
     st.session_state["current_user_email"] = ""
+if "current_user_role" not in st.session_state:
     st.session_state["current_user_role"] = ""
+if "current_user_name" not in st.session_state:
     st.session_state["current_user_name"] = ""
 if "edit_target_email" not in st.session_state:
     st.session_state["edit_target_email"] = None
 
 query_params = st.query_params
-
-# ✨ 버그 수정: 세션이 끊길 때마다 강제로 '관리자'로 덮어씌워버리는 기존의 치명적 오류 코드 삭제 완료
 
 if "lang_select" not in st.session_state:
     if "lang" in query_params:
@@ -146,8 +180,8 @@ LANG_DICT = {
         "data_mgmt": "📁 데이터 관리",
         "admin_upload": "공용 엑셀 업로드 (관리자 전용)",
         "admin_caption": "💡 엑셀 교체는 관리자 권한이 필요합니다.",
-        "sync_success": "✅ 서버 파일 및 세션 동기화 완료!",
-        "shared_file_info": "📂 서버 공용 최신 파일 연동 중",
+        "sync_success": "✅ 클라우드 영구 저장 및 동기화 완료!",
+        "shared_file_info": "📂 클라우드 최신 파일 연동 중",
         "file_not_found": "분석할 엑셀 파일을 찾을 수 없습니다. 관리자 계정으로 업로드해 주세요.",
         "page_select": "📑 분석 페이지 선택",
         "cat_select": "📌 카테고리 선택",
@@ -213,8 +247,8 @@ LANG_DICT = {
         "data_mgmt": "📁 Data Management",
         "admin_upload": "Upload Public Excel (Admin Only)",
         "admin_caption": "💡 Admin permission required for Excel replacement.",
-        "sync_success": "✅ Server public file & session synced!",
-        "shared_file_info": "📂 Syncing latest public file",
+        "sync_success": "✅ Cloud permanent save & sync completed!",
+        "shared_file_info": "📂 Syncing latest cloud file",
         "file_not_found": "Excel file not found. Please login as admin to upload.",
         "page_select": "📑 Select Page",
         "cat_select": "📌 Select Category",
@@ -291,7 +325,7 @@ main_css = """
 @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css');
 html, body, [class*="css"] { font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', system-ui, Roboto, sans-serif !important; }
 
-/* ✨ 디자인 추가: 앱 완성도를 높이기 위해 Streamlit 기본 햄버거 메뉴 및 하단 로고 완벽 숨김 */
+/* 3번 수정 사항: 앱 완성도 향상을 위해 기본 메뉴/워터마크 숨김 */
 #MainMenu {visibility: hidden;}
 footer {visibility: hidden;}
 header {visibility: hidden;}
@@ -404,13 +438,18 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 # =========================================================
-# 7. 파일 로드
+# 7. 파일 로드 (2번 수정 사항: Supabase Storage 영구 저장소 최우선 로드)
 # =========================================================
 EXCEL_FILE = "performance_최신.xlsx"
 os.makedirs("downloads", exist_ok=True)
 LOCAL_EXCEL_PATH = os.path.join("downloads", EXCEL_FILE)
 
-if "persistent_file_bytes" in st.session_state:
+cloud_bytes = fetch_excel_from_supabase()
+
+if cloud_bytes is not None:
+    raw_bytes = cloud_bytes
+    st.session_state["persistent_file_bytes"] = raw_bytes
+elif "persistent_file_bytes" in st.session_state:
     raw_bytes = st.session_state["persistent_file_bytes"]
 elif os.path.exists(LOCAL_EXCEL_PATH):
     with open(LOCAL_EXCEL_PATH, "rb") as f: raw_bytes = f.read()
@@ -430,6 +469,18 @@ except Exception:
 # =========================================================
 # 8. 사이드바 네비게이션
 # =========================================================
+# 3번 수정 사항: Supabase 연결 상태 배지 표시
+if supabase:
+    st.sidebar.markdown(
+        '<div style="background-color:#DCFCE7; color:#166534; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:700; text-align:center; margin-bottom:8px; border:1px solid #86EFAC;">🟢 Supabase DB 연결됨</div>',
+        unsafe_allow_html=True
+    )
+else:
+    st.sidebar.markdown(
+        '<div style="background-color:#FEE2E2; color:#991B1B; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:700; text-align:center; margin-bottom:8px; border:1px solid #FCA5A5;">🔴 Supabase 연결 안됨</div>',
+        unsafe_allow_html=True
+    )
+
 st.sidebar.selectbox("🌐 Language", ["한국어", "English (영어)"], key="lang_select", label_visibility="collapsed")
 current_lang_code = "en" if st.session_state["lang_select"] == "English (영어)" else "ko"
 st.query_params["lang"] = current_lang_code
@@ -443,7 +494,7 @@ all_pages_keys = ["[접수기준] 종합 실적 현황", "[접수기준] 사업�
 st.sidebar.markdown(f"#### {t['page_select']}")
 if "current_page" not in st.session_state or st.session_state["current_page"] not in all_pages_keys: st.session_state["current_page"] = all_pages_keys[0]
 
-# ✨ 버그 수정: 세션을 날려버리는 <a> 태그 대신 st.sidebar.button을 사용하여 로그인 유지 완벽 구현
+# 1번 수정 사항: 세션을 유지하는 st.sidebar.button 적용
 for p_key in all_pages_keys:
     is_active = (st.session_state["current_page"] == p_key)
     display_name = t["pages"].get(p_key, p_key)
@@ -478,11 +529,16 @@ if user_role in ["admin", "bi_user"]:
             uploaded_file = st.file_uploader(t["admin_upload"], type=["xlsx", "csv"], label_visibility="collapsed")
             if uploaded_file is not None:
                 file_bytes = uploaded_file.getvalue()
-                with open(LOCAL_EXCEL_PATH, "wb") as f: f.write(file_bytes)
-                st.session_state["persistent_file_bytes"] = file_bytes
-                st.cache_data.clear()
-                st.success(t["sync_success"])
-                st.rerun()
+                # 2번 수정 사항: Supabase Storage에 엑셀 영구 업로드
+                ok, err_msg = upload_excel_to_supabase(file_bytes)
+                if ok:
+                    with open(LOCAL_EXCEL_PATH, "wb") as f: f.write(file_bytes)
+                    st.session_state["persistent_file_bytes"] = file_bytes
+                    st.cache_data.clear()
+                    st.success(t["sync_success"])
+                    st.rerun()
+                else:
+                    st.error(f"❌ 클라우드 저장 실패 (Storage 버킷/권한 확인): {err_msg}")
         else:
             st.caption(t["admin_caption"])
             
@@ -826,7 +882,6 @@ with kpi_container:
         st.markdown(f"#### {t['period_select']}")
         bi_periods_keys = ["전체 총계 누계", "사업 소계 누계", "사업 소계 월계"]
         
-        # ✨ 버그 수정: 세션을 날리는 <a> 태그 대신 st.button 적용 완료
         curr_p = st.session_state.get("bi_period_mode", bi_periods_keys[0])
         for bp_key in bi_periods_keys:
             is_p_active = (curr_p == bp_key)
