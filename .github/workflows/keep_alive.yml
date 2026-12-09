@@ -31,15 +31,17 @@ jobs:
           with sync_playwright() as p:
               browser = p.chromium.launch(headless=True)
               page = browser.new_page()
-              page.goto(url, wait_until='networkidle', timeout=60000)
+              page.goto(url, wait_until='domcontentloaded', timeout=90000)
+              page.wait_for_timeout(10000)
 
               # 절전 모드 깨우기 버튼이 보이면 자동 클릭
               wake_btn = page.get_by_role('button', name='Yes, get this app back up!')
               if wake_btn.count() > 0:
                   wake_btn.first.click()
-                  page.wait_for_timeout(15000)
+                  page.wait_for_timeout(20000)
+                  print('Woke up sleeping app!')
               else:
-                  page.wait_for_timeout(10000)
+                  print('App is already awake!')
 
               print('Successfully visited:', page.title())
               browser.close()
